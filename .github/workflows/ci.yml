@@ -1,0 +1,45 @@
+name: sqlserver-tests
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: "Lab_Passw0rd!2026"
+        ports: ["1433:1433"]
+    env:
+      MSSQL_HOST: localhost
+      MSSQL_USER: sa
+      MSSQL_PASSWORD: "Lab_Passw0rd!2026"
+      MSSQL_DB: ConstructERP
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11"}
+      - run: pip install -r requirements.txt
+      - name: Wait for SQL Server
+        run: |
+          python - <<'PY'
+          import os, time, pymssql
+          for i in range(60):
+              try:
+                  pymssql.connect(server="localhost", user="sa", password=os.environ["MSSQL_PASSWORD"], database="master").close()
+                  print("SQL Server is up"); break
+              except Exception as e:
+                  time.sleep(2)
+          else:
+              raise SystemExit("SQL Server did not start")
+          PY
+      - name: Upgrade database (apply migrations)
+        run: python -m erplab.runner migrate && python -m erplab.runner status
+      - name: Tests (unit + SQL Server integration)
+        run: pytest -q
+      - name: Health report
+        run: python -m erplab.runner health --out reports/health_report.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: health-report, path: reports/}
